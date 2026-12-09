@@ -8,6 +8,8 @@
 
 Zero-dependency freehand sketch and visual similarity matching engine for SVG icons. Extracted from [Icônes](https://icones.js.org/).
 
+![sketch-svg-match](./assets/og.png)
+
 ## Features
 
 - **Zero dependencies & pure ESM** - works identically in browsers, Web Workers, and Node.js with no Canvas, DOM, or native bindings required.
@@ -190,6 +192,8 @@ indexer.dispose()
 | `dhash` | 64 | 64 B (512-bit) | Hamming distance | Smallest binary footprint and fastest scan speed |
 
 ## How It Works
+
+![How sketch-svg-match works](./assets/how-it-works.png)
 
 1. **Rasterize** - `rasterizeIconSvg` (pure TS) or `rasterizeStrokes` renders shapes into a 32x32 `Float32Array` ink bitmap.
 2. **Normalize** - `normalizeBitmap` crops to the tight ink bounding box and uniformly centers and scales with consistent padding.
