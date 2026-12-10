@@ -4,6 +4,7 @@ import { StaleGuardRecorder } from 'tsdown-stale-guard'
 export default defineConfig({
   entry: [
     'src/index.ts',
+    'src/worker.ts',
   ],
   dts: true,
   exports: true,

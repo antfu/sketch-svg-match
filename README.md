@@ -30,33 +30,25 @@ pnpm add sketch-svg-match
 ### 1. Match freehand strokes against SVG icons
 
 ```ts
-import {
-  buildIndexFromIcons,
-  matchStrokes,
-  parseSvgString,
-} from 'sketch-svg-match'
+import { createIndex, match } from 'sketch-svg-match'
 
-// Build an index from IconSvgInput objects or raw <svg> strings
-const index = buildIndexFromIcons([
-  parseSvgString('<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M12 5v14M5 12h14"/></svg>', 'plus'),
-  parseSvgString('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg>', 'circle'),
-  parseSvgString('<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 12h14m-6-6 6 6-6 6"/></svg>', 'arrow-right'),
-])
+// Build an index from a Record<id, svg>, an array of { id, svg }, or Iconify JSON
+const index = createIndex({
+  'plus': '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M12 5v14M5 12h14"/></svg>',
+  'circle': '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  'arrow-right': '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M5 12h14m-6-6 6 6-6 6"/></svg>',
+})
 
-// User-drawn strokes in any canvas coordinate space (auto-centered & normalized)
-const matches = matchStrokes(index, [
-  {
-    points: [
-      { x: 50, y: 12 },
-      { x: 51, y: 88 }
-    ]
-  },
-  {
-    points: [
-      { x: 14, y: 51 },
-      { x: 87, y: 49 }
-    ]
-  },
+// User-drawn strokes in any canvas coordinate space (accepts [x, y][], { x, y }[], or { points })
+const matches = match(index, [
+  [
+    [50, 12],
+    [51, 88]
+  ],
+  [
+    [14, 51],
+    [87, 49]
+  ],
 ], { limit: 10 })
 
 console.log(matches[0])
@@ -67,53 +59,51 @@ console.log(matches[0])
 
 ```ts
 import { icons as lucide } from '@iconify-json/lucide'
-import { buildIndexFromIconifyJSON, matchStrokes } from 'sketch-svg-match'
+import { createIndex, match } from 'sketch-svg-match'
 
-const index = buildIndexFromIconifyJSON(lucide, {
+const index = createIndex(lucide, {
   algorithm: 'hybrid',
   includePrefix: true, // IDs become "lucide:house", etc.
 })
 
-const matches = matchStrokes(index, [
-  {
-    points: [
-      { x: 14, y: 48 },
-      { x: 50, y: 16 },
-      { x: 86, y: 48 }
-    ]
-  },
-  {
-    points: [
-      { x: 24, y: 46 },
-      { x: 24, y: 86 },
-      { x: 76, y: 86 },
-      { x: 76, y: 46 }
-    ]
-  },
+const matches = match(index, [
+  [
+    [14, 48],
+    [50, 16],
+    [86, 48]
+  ],
+  [
+    [24, 46],
+    [24, 86],
+    [76, 86],
+    [76, 46]
+  ],
 ], { limit: 5 })
+console.log(matches[0])
 ```
 
 ### 3. Find visually similar icons
 
-Use `matchById` to find similar icons already inside an index with zero re-rasterization, or `matchIcon` to query with any external SVG:
+Use `matchById` to find similar icons already inside an index with zero re-rasterization, or pass an SVG string directly to `match`:
 
 ```ts
-import { matchById, matchIcon, parseSvgString } from 'sketch-svg-match'
+import { match, matchById } from 'sketch-svg-match'
 
 // Fast lookup using precomputed vectors (automatically excludes 'lucide:heart')
 const similar = matchById(index, 'lucide:heart', { limit: 12 })
 
 // Query with any standalone SVG string
-const externalMatches = matchIcon(index, parseSvgString(svgMarkup), {
+const externalMatches = match(index, svgMarkup, {
   limit: 20,
   mirror: true, // also match horizontally mirrored icons
   rotate: true, // also match 90 / 180 / 270 degree rotations
 })
+console.log(similar[0], externalMatches[0])
 ```
 
 ### 4. Serialize and load binary `SKM1` indexes
 
-Prebuild indexes at build time (e.g. into `public/sketch-index.bin`) and load them instantly in the browser or IndexedDB:
+Prebuild indexes at build time (e.g. into `public/sketch-index.bin`) and load them instantly from an `ArrayBuffer`, `Uint8Array`, or Node `Buffer`:
 
 ```ts
 import {
@@ -125,7 +115,7 @@ import {
 // Build-time or cache write
 const buffer: ArrayBuffer = serializeIndex(index)
 
-// Runtime load
+// Runtime load (accepts ArrayBuffer, Uint8Array, or Node Buffer)
 if (isSketchIndexBuffer(buffer)) {
   const restored = deserializeIndex(buffer)
   console.log(restored.ids.length)
@@ -134,49 +124,47 @@ if (isSketchIndexBuffer(buffer)) {
 
 ### 5. Progressive / multi-index search
 
-When loading icon collections progressively, compute the query descriptor once with `prepareStrokeQuery` (or `prepareIconQuery` / `prepareIdQuery`) and score each chunk as it arrives:
+When loading icon collections progressively, compute the query descriptor once with `prepareQuery` and score each chunk as it arrives:
 
 ```ts
-import {
-  matchPrepared,
-  mergeMatches,
-  prepareStrokeQuery,
-} from 'sketch-svg-match'
+import { match, mergeMatches, prepareQuery } from 'sketch-svg-match'
 
-const query = prepareStrokeQuery(strokes, 'hybrid', { mirror: true })
+const query = prepareQuery(strokes, { mirror: true })
 if (query) {
   // Score multiple indexes at once without merging buffers
-  const combined = matchPrepared([lucideIndex, tablerIndex], query, { limit: 60 })
+  const combined = match([lucideIndex, tablerIndex], query, { limit: 60 })
   console.log(combined.length)
 
   // Or merge results incrementally as chunks stream in
-  let top = matchPrepared(lucideIndex, query, { limit: 60 })
-  top = mergeMatches(top, matchPrepared(tablerIndex, query, { limit: 60 }), 60)
+  let top = match(lucideIndex, query, { limit: 60 })
+  top = mergeMatches(top, match(tablerIndex, query, { limit: 60 }), 60)
   console.log(top[0])
 }
 ```
 
 ### 6. Offload indexing to a Web Worker
 
-Keep the browser main thread responsive when indexing large collections on demand:
+Use the `sketch-svg-match/worker` subpath to keep the browser main thread responsive when indexing large collections on demand:
 
 ```ts
 // sketch-worker.ts
-import { registerSketchWorker } from 'sketch-svg-match'
+import { registerSketchWorker } from 'sketch-svg-match/worker'
 
 registerSketchWorker()
 ```
 
 ```ts
 // main.ts
-import { createWorkerIndexer, deserializeIndex } from 'sketch-svg-match'
+import { deserializeIndex } from 'sketch-svg-match'
+import { createWorkerIndexer } from 'sketch-svg-match/worker'
 import SketchWorker from './sketch-worker?worker'
 
 // Falls back to synchronous main-thread indexing if Web Workers are unavailable
 const indexer = createWorkerIndexer(() => new SketchWorker())
 
-const buffer = await indexer.build(iconifyJson, 'hybrid', true)
+const buffer = await indexer.build(iconifyJson, { includePrefix: true })
 const index = deserializeIndex(buffer)
+console.log(index.ids.length)
 
 // When done
 indexer.dispose()
@@ -195,65 +183,30 @@ indexer.dispose()
 
 ![How sketch-svg-match works](./assets/how-it-works.png)
 
-1. **Rasterize** - `rasterizeIconSvg` (pure TS) or `rasterizeStrokes` renders shapes into a 32x32 `Float32Array` ink bitmap.
-2. **Normalize** - `normalizeBitmap` crops to the tight ink bounding box and uniformly centers and scales with consistent padding.
-3. **Extract contours** - `extractContours` applies a 3x3 morphological internal gradient with peak normalization so filled, duotone, and stroked icons share a consistent outline representation.
-4. **Describe & quantize** - `computeDescriptor` extracts the chosen feature vector and `quantizeVector` packs unit vectors into `Int8Array` (`[-127, 127]`) with precomputed L2 norms (or 512-bit hashes for `dhash`).
-5. **Match** - `matchPrepared` runs tight unrolled dot-product or byte-LUT popcount loops with top-K insertion and optional mirror/rotation query variants.
+1. **Rasterize** - renders SVG markup (pure TS) or freehand strokes into a 32x32 `Float32Array` ink bitmap.
+2. **Normalize** - crops to the tight ink bounding box and uniformly centers and scales with consistent padding.
+3. **Extract contours** - applies a 3x3 morphological internal gradient with peak normalization so filled, duotone, and stroked icons share a consistent outline representation.
+4. **Describe & quantize** - extracts the chosen feature vector and packs unit vectors into `Int8Array` (`[-127, 127]`) with precomputed L2 norms (or 512-bit hashes for `dhash`).
+5. **Match** - runs tight unrolled dot-product or byte-LUT popcount loops with top-K insertion and optional mirror/rotation query variants.
 
 ## API Reference
 
-### Indexing & Matching
+### `sketch-svg-match`
 
 | Export | Description |
 | --- | --- |
-| `buildIndexFromIcons(icons, options?)` | Build a `SketchIndex` from `IconSvgInput[]` |
-| `buildIndexFromIconifyJSON(set, options?)` | Build a `SketchIndex` directly from an Iconify JSON object |
-| `matchStrokes(index, strokes, options?)` | Match freehand strokes against one or more indexes |
-| `matchIcon(index, icon, options?)` | Match an `IconSvgInput` against one or more indexes |
-| `matchBitmap(index, bitmap, options?)` | Match a `RasterBitmap` against one or more indexes |
-| `matchById(index, id, options?)` | Find visually similar icons to an already-indexed ID (excludes self) |
-| `prepareStrokeQuery(strokes, algo, options?)` | Precompute reusable `PreparedQuery` from strokes |
-| `prepareIconQuery(icon, algo, options?)` | Precompute reusable `PreparedQuery` from an SVG icon |
-| `prepareBitmapQuery(bitmap, algo, options?)` | Precompute reusable `PreparedQuery` from a bitmap |
-| `prepareIdQuery(index, id)` | Extract a zero-cost `PreparedQuery` for an indexed icon |
-| `matchPrepared(index, query, options?)` | Score a `PreparedQuery` against one or more indexes |
+| `createIndex(source, options?)` | Build a `SketchIndex` from `Record<string, string>`, `SvgInput[]`, or Iconify JSON |
+| `match(index, query, options?)` | Match strokes, an SVG string, `SvgQueryInput`, or `PreparedQuery` against one or more indexes |
+| `matchById(index, id, options?)` | Find visually similar icons to an already-indexed ID (zero re-rasterization, excludes self) |
+| `prepareQuery(query, options?)` | Precompute a reusable `PreparedQuery` from strokes, SVG, or `{ index, id }` |
 | `mergeMatches(a, b, limit)` | Merge and deduplicate two sorted match lists |
 | `mergeIndexes(indexes)` | Combine multiple indexes of the same algorithm |
 | `filterIndex(index, predicate)` | Create a filtered `SketchIndex` |
-| `getIconIndex(index, id)` | O(1) cached lookup of an icon's index position |
-| `resolveIconifyIcon(set, name, options?)` | Resolve Iconify alias chains, flips, and rotations |
-| `applyBitmapTransforms(bitmap, transforms)` | Apply Iconify-style `hFlip`, `vFlip`, and 90-degree `rotate` |
-
-### Binary Serialization (`SKM1`)
-
-| Export | Description |
-| --- | --- |
-| `SKETCH_INDEX_MAGIC` | `0x314D4B53` (`'SKM1'` little-endian header magic) |
-| `serializeIndex(index)` | Serialize a `SketchIndex` to a compact `ArrayBuffer` |
-| `deserializeIndex(buffer)` | Deserialize an `SKM1` `ArrayBuffer` with precomputed norms |
+| `serializeIndex(index)` | Serialize a `SketchIndex` to a compact `SKM1` `ArrayBuffer` |
+| `deserializeIndex(buffer)` | Deserialize an `SKM1` `ArrayBuffer` / `Uint8Array` / `Buffer` with precomputed norms |
 | `isSketchIndexBuffer(buffer)` | Validate an `SKM1` header before deserializing |
 
-### Rasterization, Preprocessing & Descriptors
-
-| Export | Description |
-| --- | --- |
-| `parseSvgString(svg, id?)` | Parse a standalone `<svg>` string into `IconSvgInput` |
-| `rasterizeSvgString(svg, size?)` | Rasterize a standalone `<svg>` string directly |
-| `rasterizeIconSvg(icon, size?, out?)` | Rasterize an `IconSvgInput` into a `RasterBitmap` |
-| `drawSegment(data, size, x0, y0, x1, y1, radius)` | Draw an anti-aliased capsule segment onto a bitmap |
-| `rasterizeStrokes(strokes, size?)` | Rasterize freehand strokes into a canonical bitmap |
-| `normalizeBitmap(bitmap, size?, outBuf?)` | Tight-crop, center, and uniformly scale a bitmap |
-| `extractContours(bitmap, interiorWeight?, outBuf?, edgeGain?)` | Convert filled/duotone shapes to outlines |
-| `mirrorBitmapHorizontal(bitmap)` | Flip a bitmap horizontally |
-| `mirrorBitmapVertical(bitmap)` | Flip a bitmap vertically |
-| `rotateBitmap90CW(bitmap)` | Rotate a bitmap 90 degrees clockwise |
-| `ALGORITHM_DIMS` | Descriptor dimension map per algorithm |
-| `computeDescriptor(bitmap, algo, out?)` | Compute descriptor for any supported algorithm |
-| `computeHybridDescriptor` / `computeHogDescriptor` / `computeDistanceGridDescriptor` / `computeDHashDescriptor` | Individual descriptor extractors |
-| `quantizeVector(vec, out, offset)` | Quantize a Float32 vector to Int8 and return its L2 norm |
-
-### Web Worker RPC
+### `sketch-svg-match/worker`
 
 | Export | Description |
 | --- | --- |
@@ -286,9 +239,9 @@ End-to-end query modes (`hybrid`, 16,860 icons via `pnpm run bench`):
 | Mode | Mean Latency | Throughput |
 | --- | ---: | ---: |
 | `matchById` (top 12) | 2.08 ms | 481 ops/s |
-| `matchStrokes` (default) | 2.11 ms | 474 ops/s |
-| `matchStrokes` (`mirror: true`) | 5.97 ms | 168 ops/s |
-| `matchStrokes` (`mirror: true, rotate: true`) | 23.69 ms | 42 ops/s |
+| `match` (default) | 2.11 ms | 474 ops/s |
+| `match` (`mirror: true`) | 5.97 ms | 168 ops/s |
+| `match` (`mirror: true, rotate: true`) | 23.69 ms | 42 ops/s |
 | `serializeIndex` (`mdi`, 7,638 icons) | 0.32 ms | 3,470 ops/s |
 | `deserializeIndex` (`mdi`, 7,638 icons) | 1.03 ms | 977 ops/s |
 

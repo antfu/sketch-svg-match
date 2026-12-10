@@ -5,13 +5,13 @@ import { icons as lucide } from '@iconify-json/lucide'
 import { icons as mdi } from '@iconify-json/mdi'
 import { icons as tabler } from '@iconify-json/tabler'
 import {
-  ALGORITHM_DIMS,
-  buildIndexFromIconifyJSON,
-  matchPrepared,
+  createIndex,
+  match,
   mergeIndexes,
-  prepareStrokeQuery,
+  prepareQuery,
   serializeIndex,
 } from '../src'
+import { ALGORITHM_DIMS } from '../src/descriptors'
 
 const ALGORITHMS: readonly SketchAlgorithm[] = [
   'hybrid',
@@ -317,7 +317,7 @@ const MDI_CASES: SketchCase[] = [
 ]
 
 function evaluateCases(
-  index: ReturnType<typeof buildIndexFromIconifyJSON>,
+  index: ReturnType<typeof createIndex>,
   cases: readonly SketchCase[],
   algorithm: SketchAlgorithm,
   jitter = 0,
@@ -329,8 +329,8 @@ function evaluateCases(
     const strokes = jitter > 0
       ? jitterStrokes(c.strokes, jitter, 100 + i)
       : c.strokes
-    const q = prepareStrokeQuery(strokes, algorithm)!
-    const matches = matchPrepared(index, q, { limit: 5 })
+    const q = prepareQuery(strokes, { algorithm })!
+    const matches = match(index, q, { limit: 5 })
     if (matches[0] && c.expected.test(matches[0].id))
       top1++
     if (matches.some(m => c.expected.test(m.id)))
@@ -340,17 +340,17 @@ function evaluateCases(
 }
 
 function measureQueryMs(
-  index: ReturnType<typeof buildIndexFromIconifyJSON>,
+  index: ReturnType<typeof createIndex>,
   algorithm: SketchAlgorithm,
   iterations = 100,
 ): number {
-  const q = prepareStrokeQuery(LUCIDE_CASES[7].strokes, algorithm)!
+  const q = prepareQuery(LUCIDE_CASES[7].strokes, { algorithm })!
   // Warmup
   for (let i = 0; i < 10; i++)
-    matchPrepared(index, q, { limit: 60 })
+    match(index, q, { limit: 60 })
   const t0 = performance.now()
   for (let i = 0; i < iterations; i++)
-    matchPrepared(index, q, { limit: 60 })
+    match(index, q, { limit: 60 })
   return (performance.now() - t0) / iterations
 }
 
@@ -367,13 +367,13 @@ function main(): void {
 
   for (const algo of ALGORITHMS) {
     const t0 = performance.now()
-    const lucideIdx = buildIndexFromIconifyJSON(lucide, { algorithm: algo })
+    const lucideIdx = createIndex(lucide, { algorithm: algo })
     const lucideMs = performance.now() - t0
     const iconsPerSec = Math.round((lucideCount / lucideMs) * 1000)
 
-    const mdiIdx = buildIndexFromIconifyJSON(mdi, { algorithm: algo })
-    const tablerIdx = buildIndexFromIconifyJSON(tabler, { algorithm: algo })
-    const parkIdx = buildIndexFromIconifyJSON(iconParkTwotone, { algorithm: algo })
+    const mdiIdx = createIndex(mdi, { algorithm: algo })
+    const tablerIdx = createIndex(tabler, { algorithm: algo })
+    const parkIdx = createIndex(iconParkTwotone, { algorithm: algo })
     const combined = mergeIndexes([lucideIdx, mdiIdx, tablerIdx, parkIdx])
     const buf = serializeIndex(combined)
     const sizeMB = (buf.byteLength / (1024 * 1024)).toFixed(2)

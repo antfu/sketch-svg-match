@@ -28,6 +28,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./dist/index.mjs",
+    "./worker": "./dist/worker.mjs",
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.mts",

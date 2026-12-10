@@ -7,11 +7,10 @@ import {
   computeDistanceGridDescriptor,
   computeHogDescriptor,
   computeHybridDescriptor,
-  extractContours,
-  normalizeBitmap,
   quantizeVector,
-  rasterizeIconSvg,
-} from '../src'
+} from '../src/descriptors'
+import { extractContours, normalizeBitmap } from '../src/preprocess'
+import { rasterizeIconSvg } from '../src/svg-rasterizer'
 import { SAMPLE_ICONS } from './helpers'
 
 function l2Norm(vec: Float32Array): number {

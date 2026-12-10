@@ -1,15 +1,23 @@
 import type {
-  BuildIndexOptions,
+  CreateIndexOptions,
   IconifyJSONLike,
   IconSvgInput,
+  IdQueryInput,
+  IndexSource,
   MatchOptions,
+  MatchQuery,
   PreparedQuery,
+  PrepareQueryInput,
+  PrepareQueryOptions,
   RasterBitmap,
-  ResolvedIconifyIcon,
   SketchAlgorithm,
   SketchIndex,
   SketchMatch,
   Stroke,
+  StrokeInput,
+  StrokePoint,
+  SvgInput,
+  SvgQueryInput,
 } from './types'
 import { ALGORITHM_DIMS, computeDescriptor, quantizeVector } from './descriptors'
 import {
@@ -20,7 +28,7 @@ import {
   rasterizeStrokes,
   rotateBitmap90CW,
 } from './preprocess'
-import { rasterizeIconSvg } from './svg-rasterizer'
+import { parseSvgString, rasterizeIconSvg } from './svg-rasterizer'
 
 const POPCOUNT_BYTE = new Uint8Array(256)
 for (let i = 0; i < 256; i++)
@@ -34,11 +42,7 @@ interface ScoreFilter {
   excludeSelfId?: string
 }
 
-/**
- * Look up the numeric position of an icon ID in a SketchIndex in O(1) amortized time
- * using a lazily populated WeakMap cache.
- */
-export function getIconIndex(index: SketchIndex, id: string): number {
+function getIconIndex(index: SketchIndex, id: string): number {
   let map = idLookupCache.get(index)
   if (!map) {
     map = new Map<string, number>()
@@ -62,10 +66,7 @@ function prepareBitmap(
     : normalized
 }
 
-/**
- * Apply optional Iconify-style flip and 90-degree rotation transforms to a bitmap.
- */
-export function applyBitmapTransforms(
+function applyBitmapTransforms(
   bitmap: RasterBitmap,
   transforms: { hFlip?: boolean, vFlip?: boolean, rotate?: number },
 ): RasterBitmap {
@@ -80,66 +81,89 @@ export function applyBitmapTransforms(
   return out
 }
 
-/**
- * Resolve an icon name (including alias chains and alias transforms) from an IconifyJSON icon set.
- */
-export function resolveIconifyIcon(
-  set: IconifyJSONLike,
-  name: string,
-  options: { includePrefix?: boolean } = {},
-): ResolvedIconifyIcon | null {
-  let resolvedName = name
-  let hFlip = false
-  let vFlip = false
-  let rotate = 0
-  const seen = new Set<string>()
+function isIconifyJSON(source: IndexSource): source is IconifyJSONLike {
+  return !Array.isArray(source)
+    && 'prefix' in source
+    && typeof source.prefix === 'string'
+    && 'icons' in source
+    && typeof source.icons === 'object'
+    && source.icons !== null
+}
 
-  while (!set.icons[resolvedName] && set.aliases?.[resolvedName] && !seen.has(resolvedName)) {
-    seen.add(resolvedName)
-    const alias = set.aliases[resolvedName]
-    if (alias.hFlip)
-      hFlip = !hFlip
-    if (alias.vFlip)
-      vFlip = !vFlip
-    if (alias.rotate)
-      rotate = (rotate + alias.rotate) % 4
-    resolvedName = alias.parent
-  }
+function normalizeSvgEntry(entry: SvgInput): IconSvgInput {
+  if ('svg' in entry)
+    return parseSvgString(entry.svg, entry.id)
+  return entry
+}
 
-  const entry = set.icons[resolvedName]
-  if (!entry)
-    return null
+function normalizeIndexSource(source: IndexSource, includePrefix: boolean): IconSvgInput[] {
+  if (Array.isArray(source))
+    return (source as readonly SvgInput[]).map(normalizeSvgEntry)
 
-  const defaultHeight = set.height ?? set.width ?? 16
-  const defaultWidth = set.width ?? defaultHeight
-  const normalizedRotate = ((rotate % 4) + 4) % 4
-  const includePrefix = options.includePrefix ?? true
-  return {
-    canonicalName: resolvedName,
-    icon: {
+  if (isIconifyJSON(source)) {
+    const defaultHeight = source.height ?? source.width ?? 16
+    const defaultWidth = source.width ?? defaultHeight
+    const defaultLeft = source.left ?? 0
+    const defaultTop = source.top ?? 0
+    return Object.entries(source.icons).map(([name, icon]) => ({
       id: includePrefix
-        ? `${set.prefix}:${name}`
+        ? `${source.prefix}:${name}`
         : name,
-      body: entry.body,
-      width: entry.width ?? defaultWidth,
-      height: entry.height ?? defaultHeight,
-      left: entry.left ?? set.left ?? 0,
-      top: entry.top ?? set.top ?? 0,
-    },
-    hasTransform: hFlip || vFlip || normalizedRotate !== 0,
-    hFlip,
-    vFlip,
-    rotate: normalizedRotate,
+      body: icon.body,
+      width: icon.width ?? defaultWidth,
+      height: icon.height ?? defaultHeight,
+      left: icon.left ?? defaultLeft,
+      top: icon.top ?? defaultTop,
+    }))
   }
+
+  return Object.entries(source as Readonly<Record<string, string>>)
+    .map(([id, svg]) => parseSvgString(svg, id))
+}
+
+function normalizeStroke(input: StrokeInput): Stroke {
+  if (!Array.isArray(input))
+    return input as Stroke
+  const points: StrokePoint[] = (input as readonly (StrokePoint | readonly [number, number])[]).map(pt =>
+    Array.isArray(pt)
+      ? { x: pt[0], y: pt[1] }
+      : pt as StrokePoint,
+  )
+  return { points }
+}
+
+function normalizeStrokes(strokes: readonly StrokeInput[]): Stroke[] {
+  return strokes.map(normalizeStroke)
+}
+
+function isPreparedQuery(query: MatchQuery | PrepareQueryInput): query is PreparedQuery {
+  return typeof query === 'object'
+    && query !== null
+    && !Array.isArray(query)
+    && 'vectors' in query
+    && 'variantCount' in query
+    && 'algorithm' in query
+}
+
+function isIdQueryInput(query: PrepareQueryInput): query is IdQueryInput {
+  return typeof query === 'object'
+    && query !== null
+    && !Array.isArray(query)
+    && 'index' in query
+    && 'id' in query
 }
 
 /**
- * Build a searchable SketchIndex from a list of icon SVG definitions.
+ * Build a searchable `SketchIndex` from:
+ * - a `Record<string, string>` mapping icon IDs to `<svg>` strings
+ * - an array of `{ id, svg }` or `{ id, body, width?, height? }` entries
+ * - an Iconify JSON icon set object
  */
-export function buildIndexFromIcons(
-  icons: readonly IconSvgInput[],
-  options: BuildIndexOptions = {},
+export function createIndex(
+  source: IndexSource,
+  options: CreateIndexOptions = {},
 ): SketchIndex {
+  const icons = normalizeIndexSource(source, options.includePrefix ?? false)
   const algorithm: SketchAlgorithm = options.algorithm ?? 'hybrid'
   const useContours = options.extractContours ?? true
   const dims = ALGORITHM_DIMS[algorithm]
@@ -184,33 +208,6 @@ export function buildIndexFromIcons(
   return { algorithm, dims, ids, vectors, norms }
 }
 
-/**
- * Build a SketchIndex directly from an IconifyJSON icon set object.
- */
-export function buildIndexFromIconifyJSON(
-  set: IconifyJSONLike,
-  options: BuildIndexOptions & { includePrefix?: boolean } = {},
-): SketchIndex {
-  const includePrefix = options.includePrefix ?? false
-  const defaultHeight = set.height ?? set.width ?? 16
-  const defaultWidth = set.width ?? defaultHeight
-  const defaultLeft = set.left ?? 0
-  const defaultTop = set.top ?? 0
-
-  const icons: IconSvgInput[] = Object.entries(set.icons).map(([name, icon]) => ({
-    id: includePrefix
-      ? `${set.prefix}:${name}`
-      : name,
-    body: icon.body,
-    width: icon.width ?? defaultWidth,
-    height: icon.height ?? defaultHeight,
-    left: icon.left ?? defaultLeft,
-    top: icon.top ?? defaultTop,
-  }))
-
-  return buildIndexFromIcons(icons, options)
-}
-
 function buildQueryVariants(base: RasterBitmap, mirror: boolean, rotate: boolean): RasterBitmap[] {
   const variants: RasterBitmap[] = [base]
   if (rotate) {
@@ -227,18 +224,15 @@ function buildQueryVariants(base: RasterBitmap, mirror: boolean, rotate: boolean
   return variants
 }
 
-/**
- * Precompute quantized query descriptor(s) from a bitmap so the same query
- * can be scored across multiple indexes or progressive chunks without re-extracting features.
- */
-export function prepareBitmapQuery(
+function prepareBitmapQuery(
   bitmap: RasterBitmap,
   algorithm: SketchAlgorithm,
-  options: Pick<MatchOptions, 'mirror' | 'rotate'> = {},
+  mirror: boolean,
+  rotate: boolean,
 ): PreparedQuery {
   const dims = ALGORITHM_DIMS[algorithm]
   const prepared = prepareBitmap(bitmap, true)
-  const variants = buildQueryVariants(prepared, options.mirror ?? false, options.rotate ?? false)
+  const variants = buildQueryVariants(prepared, mirror, rotate)
   const variantCount = variants.length
 
   if (algorithm === 'dhash') {
@@ -270,44 +264,7 @@ export function prepareBitmapQuery(
   }
 }
 
-/**
- * Precompute quantized query descriptor(s) from freehand strokes.
- */
-export function prepareStrokeQuery(
-  strokes: readonly Stroke[],
-  algorithm: SketchAlgorithm,
-  options: Pick<MatchOptions, 'mirror' | 'rotate'> = {},
-): PreparedQuery | null {
-  if (!strokes.length || !strokes.some(s => s.points.length > 0))
-    return null
-  const bmp = rasterizeStrokes(strokes, 32)
-  return prepareBitmapQuery(bmp, algorithm, options)
-}
-
-/**
- * Precompute quantized query descriptor(s) from an SVG icon definition.
- */
-export function prepareIconQuery(
-  icon: IconSvgInput,
-  algorithm: SketchAlgorithm,
-  options: Pick<MatchOptions, 'mirror' | 'rotate'> & { hFlip?: boolean, vFlip?: boolean, iconRotate?: number } = {},
-): PreparedQuery {
-  let bmp = rasterizeIconSvg(icon, 32)
-  if (options.hFlip || options.vFlip || options.iconRotate) {
-    bmp = applyBitmapTransforms(bmp, {
-      hFlip: options.hFlip,
-      vFlip: options.vFlip,
-      rotate: options.iconRotate,
-    })
-  }
-  return prepareBitmapQuery(bmp, algorithm, options)
-}
-
-/**
- * Extract a precomputed `PreparedQuery` directly from an icon already present in `index`
- * (zero rasterization or descriptor computation).
- */
-export function prepareIdQuery(
+function extractIdQuery(
   indexOrIndexes: SketchIndex | readonly SketchIndex[],
   id: string,
 ): PreparedQuery | null {
@@ -345,6 +302,58 @@ export function prepareIdQuery(
     }
   }
   return null
+}
+
+function rasterizeSvgQuery(query: string | SvgQueryInput): RasterBitmap {
+  if (typeof query === 'string')
+    return rasterizeIconSvg(parseSvgString(query), 32)
+
+  const parsed = query.svg !== undefined
+    ? parseSvgString(query.svg)
+    : {
+        id: 'query',
+        body: query.body ?? '',
+        width: query.width,
+        height: query.height,
+        left: query.left,
+        top: query.top,
+      }
+  let bmp = rasterizeIconSvg(parsed, 32)
+  if (query.hFlip || query.vFlip || query.rotate) {
+    bmp = applyBitmapTransforms(bmp, {
+      hFlip: query.hFlip,
+      vFlip: query.vFlip,
+      rotate: query.rotate,
+    })
+  }
+  return bmp
+}
+
+/**
+ * Precompute quantized query descriptor(s) once so the same query can be scored
+ * across multiple indexes or progressive chunks without re-rasterizing.
+ *
+ * Accepts freehand strokes, an SVG string, an `SvgQueryInput`, or `{ index, id }`.
+ */
+export function prepareQuery(
+  query: PrepareQueryInput,
+  options: PrepareQueryOptions = {},
+): PreparedQuery | null {
+  if (isIdQueryInput(query))
+    return extractIdQuery(query.index, query.id)
+
+  const algorithm: SketchAlgorithm = options.algorithm ?? 'hybrid'
+  const mirror = options.mirror ?? false
+  const rotate = options.rotate ?? false
+
+  if (Array.isArray(query)) {
+    const strokes = normalizeStrokes(query as readonly StrokeInput[])
+    if (!strokes.length || !strokes.some(s => s.points.length > 0))
+      return null
+    return prepareBitmapQuery(rasterizeStrokes(strokes, 32), algorithm, mirror, rotate)
+  }
+
+  return prepareBitmapQuery(rasterizeSvgQuery(query as string | SvgQueryInput), algorithm, mirror, rotate)
 }
 
 function insertTopK(
@@ -594,24 +603,7 @@ function scoreIndexVectorsMulti(
   }
 }
 
-function scoreIndexVectors(
-  index: SketchIndex,
-  query: PreparedQuery,
-  top: SketchMatch[],
-  limit: number,
-  minTopScoreRef: { value: number },
-  filter: ScoreFilter,
-): void {
-  if (query.variantCount === 1)
-    scoreIndexVectorsSingle(index, query, top, limit, minTopScoreRef, filter)
-  else
-    scoreIndexVectorsMulti(index, query, top, limit, minTopScoreRef, filter)
-}
-
-/**
- * Score a `PreparedQuery` against one SketchIndex or a list of SketchIndexes without merging them.
- */
-export function matchPrepared(
+function scorePrepared(
   indexOrIndexes: SketchIndex | readonly SketchIndex[],
   query: PreparedQuery,
   options: Pick<MatchOptions, 'limit' | 'minScore' | 'filterIds' | 'excludeIds'> & { excludeSelfId?: string } = {},
@@ -646,14 +638,71 @@ export function matchPrepared(
       throw new Error(`Query algorithm (${query.algorithm}) does not match index (${idx.algorithm})`)
     if (idx.algorithm === 'dhash')
       scoreIndexDHash(idx, query, top, limit, minTopScoreRef, filter)
+    else if (query.variantCount === 1)
+      scoreIndexVectorsSingle(idx, query, top, limit, minTopScoreRef, filter)
     else
-      scoreIndexVectors(idx, query, top, limit, minTopScoreRef, filter)
+      scoreIndexVectorsMulti(idx, query, top, limit, minTopScoreRef, filter)
   }
 
   if (top.length < limit)
     top.sort((a, b) => b.score - a.score)
 
   return top
+}
+
+function getAlgorithmFromTarget(indexOrIndexes: SketchIndex | readonly SketchIndex[]): SketchAlgorithm | null {
+  if (Array.isArray(indexOrIndexes)) {
+    return indexOrIndexes.length > 0
+      ? indexOrIndexes[0].algorithm
+      : null
+  }
+  return (indexOrIndexes as SketchIndex).algorithm
+}
+
+/**
+ * Match freehand strokes, an SVG string, an `SvgQueryInput`, or a `PreparedQuery`
+ * against one `SketchIndex` or an array of `SketchIndex`es.
+ */
+export function match(
+  index: SketchIndex | readonly SketchIndex[],
+  query: MatchQuery,
+  options: MatchOptions = {},
+): SketchMatch[] {
+  if (isPreparedQuery(query))
+    return scorePrepared(index, query, options)
+
+  const algorithm = getAlgorithmFromTarget(index)
+  if (!algorithm)
+    return []
+  const prepared = prepareQuery(query, {
+    algorithm,
+    mirror: options.mirror,
+    rotate: options.rotate,
+  })
+  if (!prepared)
+    return []
+  return scorePrepared(index, prepared, options)
+}
+
+/**
+ * Find the closest icons to an icon already present in `index` by comparing its
+ * precomputed descriptor vector directly (zero re-rasterization, excludes self).
+ */
+export function matchById(
+  index: SketchIndex | readonly SketchIndex[],
+  id: string,
+  options: Pick<MatchOptions, 'limit' | 'minScore' | 'filterIds' | 'excludeIds'> = {},
+): SketchMatch[] {
+  const query = extractIdQuery(index, id)
+  if (!query)
+    return []
+  return scorePrepared(index, query, {
+    limit: options.limit ?? 12,
+    minScore: options.minScore,
+    filterIds: options.filterIds,
+    excludeIds: options.excludeIds,
+    excludeSelfId: id,
+  })
 }
 
 /**
@@ -687,92 +736,6 @@ export function mergeMatches(
   }
 
   return out
-}
-
-function getAlgorithmFromTarget(indexOrIndexes: SketchIndex | readonly SketchIndex[]): SketchAlgorithm | null {
-  if (Array.isArray(indexOrIndexes)) {
-    return indexOrIndexes.length > 0
-      ? indexOrIndexes[0].algorithm
-      : null
-  }
-  return (indexOrIndexes as SketchIndex).algorithm
-}
-
-/**
- * Match a normalized (or raw) bitmap against one or more SketchIndexes.
- */
-export function matchBitmap(
-  indexOrIndexes: SketchIndex | readonly SketchIndex[],
-  bitmap: RasterBitmap,
-  options: MatchOptions = {},
-): SketchMatch[] {
-  const algorithm = getAlgorithmFromTarget(indexOrIndexes)
-  if (!algorithm)
-    return []
-  const query = prepareBitmapQuery(bitmap, algorithm, {
-    mirror: options.mirror,
-    rotate: options.rotate,
-  })
-  return matchPrepared(indexOrIndexes, query, options)
-}
-
-/**
- * Find the closest icons to an icon already present in `indexOrIndexes` by comparing its
- * precomputed descriptor vector directly (no SVG re-rasterization, excludes self).
- */
-export function matchById(
-  indexOrIndexes: SketchIndex | readonly SketchIndex[],
-  id: string,
-  options: Pick<MatchOptions, 'limit' | 'minScore' | 'filterIds' | 'excludeIds'> = {},
-): SketchMatch[] {
-  const query = prepareIdQuery(indexOrIndexes, id)
-  if (!query)
-    return []
-  return matchPrepared(indexOrIndexes, query, {
-    limit: options.limit ?? 12,
-    minScore: options.minScore,
-    filterIds: options.filterIds,
-    excludeIds: options.excludeIds,
-    excludeSelfId: id,
-  })
-}
-
-/**
- * Match freehand user strokes against one or more SketchIndexes.
- */
-export function matchStrokes(
-  indexOrIndexes: SketchIndex | readonly SketchIndex[],
-  strokes: readonly Stroke[],
-  options: MatchOptions = {},
-): SketchMatch[] {
-  const algorithm = getAlgorithmFromTarget(indexOrIndexes)
-  if (!algorithm)
-    return []
-  const query = prepareStrokeQuery(strokes, algorithm, {
-    mirror: options.mirror,
-    rotate: options.rotate,
-  })
-  if (!query)
-    return []
-  return matchPrepared(indexOrIndexes, query, options)
-}
-
-/**
- * Match an SVG icon against one or more SketchIndexes (for "find visually similar icons").
- */
-export function matchIcon(
-  indexOrIndexes: SketchIndex | readonly SketchIndex[],
-  icon: IconSvgInput,
-  options: MatchOptions = {},
-): SketchMatch[] {
-  const algorithm = getAlgorithmFromTarget(indexOrIndexes)
-  if (!algorithm)
-    return []
-  const query = prepareIconQuery(icon, algorithm, {
-    mirror: options.mirror,
-    rotate: options.rotate,
-  })
-  return matchPrepared(indexOrIndexes, query, options)
 }
 
 /**

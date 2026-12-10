@@ -7,18 +7,17 @@ import { icons as solar } from '@iconify-json/solar'
 import { icons as tabler } from '@iconify-json/tabler'
 import { describe, expect, it } from 'vitest'
 import {
-  buildIndexFromIconifyJSON,
+  createIndex,
   filterIndex,
+  match,
   matchById,
-  matchIcon,
-  matchStrokes,
   mergeIndexes,
 } from '../src'
 import { circleStroke, poly } from './helpers'
 
 describe('real Iconify icon sets', () => {
   it('matches rough sketches in lucide (stroked icons)', () => {
-    const index = buildIndexFromIconifyJSON(lucide, { algorithm: 'hybrid' })
+    const index = createIndex(lucide, { algorithm: 'hybrid' })
 
     const cases: { expected: RegExp, strokes: Stroke[] }[] = [
       {
@@ -136,13 +135,13 @@ describe('real Iconify icon sets', () => {
     ]
 
     for (const c of cases) {
-      const top5 = matchStrokes(index, c.strokes, { limit: 5 }).map(m => m.id)
+      const top5 = match(index, c.strokes, { limit: 5 }).map(m => m.id)
       expect(top5.some(id => c.expected.test(id)), `Expected ${c.expected} in [${top5.join(', ')}]`).toBe(true)
     }
   })
 
   it('matches rough sketches in mdi (filled icons)', { timeout: 15_000 }, () => {
-    const index = buildIndexFromIconifyJSON(mdi, { algorithm: 'hybrid' })
+    const index = createIndex(mdi, { algorithm: 'hybrid' })
 
     const cases: { expected: RegExp, strokes: Stroke[] }[] = [
       {
@@ -203,19 +202,18 @@ describe('real Iconify icon sets', () => {
     ]
 
     for (const c of cases) {
-      const top5 = matchStrokes(index, c.strokes, { limit: 5 }).map(m => m.id)
+      const top5 = match(index, c.strokes, { limit: 5 }).map(m => m.id)
       expect(top5.some(id => c.expected.test(id)), `Expected ${c.expected} in [${top5.join(', ')}]`).toBe(true)
     }
   })
 
   it('finds visually similar icons within and across collections', { timeout: 15_000 }, () => {
-    const lucideIdx = buildIndexFromIconifyJSON(lucide, { algorithm: 'hybrid', includePrefix: true })
-    const tablerIdx = buildIndexFromIconifyJSON(tabler, { algorithm: 'hybrid', includePrefix: true })
+    const lucideIdx = createIndex(lucide, { algorithm: 'hybrid', includePrefix: true })
+    const tablerIdx = createIndex(tabler, { algorithm: 'hybrid', includePrefix: true })
     const merged = mergeIndexes([lucideIdx, tablerIdx])
 
     const heartIcon = lucide.icons.heart
-    const crossMatches = matchIcon(merged, {
-      id: 'lucide:heart',
+    const crossMatches = match(merged, {
       body: heartIcon.body,
       width: heartIcon.width ?? lucide.width ?? 24,
       height: heartIcon.height ?? lucide.height ?? 24,
@@ -224,7 +222,7 @@ describe('real Iconify icon sets', () => {
     expect(crossMatches[0]).toBe('lucide:heart')
     expect(crossMatches.some(id => id.startsWith('tabler:heart'))).toBe(true)
 
-    const localIdx = buildIndexFromIconifyJSON(lucide, { algorithm: 'hybrid' })
+    const localIdx = createIndex(lucide, { algorithm: 'hybrid' })
     const similar = matchById(localIdx, 'heart', { limit: 8 }).map(m => m.id)
     expect(similar).not.toContain('heart')
     expect(similar.length).toBe(8)
@@ -232,7 +230,7 @@ describe('real Iconify icon sets', () => {
   })
 
   it('matches Phosphor duotone (opacity=".2") icons and cross-style variants', { timeout: 20_000 }, () => {
-    const phIdx = buildIndexFromIconifyJSON(ph, { algorithm: 'hybrid' })
+    const phIdx = createIndex(ph, { algorithm: 'hybrid' })
     const phDuo = filterIndex(phIdx, id => id.endsWith('-duotone'))
     const clockStrokes = [
       circleStroke(50, 50, 36),
@@ -242,7 +240,7 @@ describe('real Iconify icon sets', () => {
         [68, 60],
       ]),
     ]
-    const phClockTop5 = matchStrokes(phDuo, clockStrokes, { limit: 5 }).map(m => m.id)
+    const phClockTop5 = match(phDuo, clockStrokes, { limit: 5 }).map(m => m.id)
     expect(phClockTop5.some(id => id.startsWith('clock'))).toBe(true)
 
     const phClockSim = matchById(phIdx, 'clock-duotone', { limit: 5 }).map(m => m.id)
@@ -250,7 +248,7 @@ describe('real Iconify icon sets', () => {
   })
 
   it('matches Solar bold-duotone (opacity=".5") icons with their non-duotone counterparts', { timeout: 20_000 }, () => {
-    const solarIdx = buildIndexFromIconifyJSON(solar, { algorithm: 'hybrid' })
+    const solarIdx = createIndex(solar, { algorithm: 'hybrid' })
     const solarClockSim = matchById(solarIdx, 'clock-circle-bold-duotone', { limit: 5 }).map(m => m.id)
     expect(solarClockSim.some(id => id.startsWith('clock-circle-'))).toBe(true)
     const solarCheckSim = matchById(solarIdx, 'check-circle-bold-duotone', { limit: 5 }).map(m => m.id)
@@ -258,7 +256,7 @@ describe('real Iconify icon sets', () => {
   })
 
   it('matches mask-based twotone icons (icon-park-twotone)', { timeout: 15_000 }, () => {
-    const parkIdx = buildIndexFromIconifyJSON(iconParkTwotone, { algorithm: 'hybrid' })
+    const parkIdx = createIndex(iconParkTwotone, { algorithm: 'hybrid' })
     const houseStrokes = [
       poly([
         [14, 48],
@@ -272,7 +270,7 @@ describe('real Iconify icon sets', () => {
         [76, 46],
       ]),
     ]
-    const parkHouseTop5 = matchStrokes(parkIdx, houseStrokes, { limit: 5 }).map(m => m.id)
+    const parkHouseTop5 = match(parkIdx, houseStrokes, { limit: 5 }).map(m => m.id)
     expect(parkHouseTop5.some(id => id.includes('home'))).toBe(true)
   })
 })

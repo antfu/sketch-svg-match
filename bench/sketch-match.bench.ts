@@ -4,13 +4,12 @@ import { icons as mdi } from '@iconify-json/mdi'
 import { icons as tabler } from '@iconify-json/tabler'
 import { describe, it } from 'vitest'
 import {
-  buildIndexFromIconifyJSON,
+  createIndex,
   deserializeIndex,
+  match,
   matchById,
-  matchPrepared,
-  matchStrokes,
   mergeIndexes,
-  prepareStrokeQuery,
+  prepareQuery,
   serializeIndex,
 } from '../src'
 
@@ -42,9 +41,9 @@ const combinedIndexes = {} as Record<SketchAlgorithm, SketchIndex>
 const mdiBuffers = {} as Record<SketchAlgorithm, ArrayBuffer>
 
 for (const algo of ALGORITHMS) {
-  const lIdx = buildIndexFromIconifyJSON(lucide, { algorithm: algo, includePrefix: true })
-  const mIdx = buildIndexFromIconifyJSON(mdi, { algorithm: algo, includePrefix: true })
-  const tIdx = buildIndexFromIconifyJSON(tabler, { algorithm: algo, includePrefix: true })
+  const lIdx = createIndex(lucide, { algorithm: algo, includePrefix: true })
+  const mIdx = createIndex(mdi, { algorithm: algo, includePrefix: true })
+  const tIdx = createIndex(tabler, { algorithm: algo, includePrefix: true })
   lucideIndexes[algo] = lIdx
   combinedIndexes[algo] = mergeIndexes([lIdx, mIdx, tIdx])
   mdiBuffers[algo] = serializeIndex(mIdx)
@@ -61,8 +60,8 @@ describe('sketch-svg-match benchmarks', () => {
   it(`index build (lucide, ${lucideCount} icons)`, { timeout: 60_000 }, async (ctx) => {
     await ctx.bench.compare(
       ...ALGORITHMS.map(algo =>
-        ctx.bench(`buildIndexFromIconifyJSON [${algo}]`, () => {
-          buildIndexFromIconifyJSON(lucide, { algorithm: algo })
+        ctx.bench(`createIndex [${algo}]`, () => {
+          createIndex(lucide, { algorithm: algo })
         }),
       ),
       BUILD_BENCH_OPTIONS,
@@ -73,9 +72,9 @@ describe('sketch-svg-match benchmarks', () => {
     await ctx.bench.compare(
       ...ALGORITHMS.map((algo) => {
         const idx = combinedIndexes[algo]
-        const prepared = prepareStrokeQuery(CLOCK_STROKES, algo)!
-        return ctx.bench(`matchPrepared [${algo}]`, () => {
-          matchPrepared(idx, prepared, { limit: 60 })
+        const prepared = prepareQuery(CLOCK_STROKES, { algorithm: algo })!
+        return ctx.bench(`match(prepared) [${algo}]`, () => {
+          match(idx, prepared, { limit: 60 })
         })
       }),
       BENCH_OPTIONS,
@@ -85,14 +84,14 @@ describe('sketch-svg-match benchmarks', () => {
   it(`end-to-end query modes (hybrid, ${combinedCount} icons)`, { timeout: 60_000 }, async (ctx) => {
     const hybridIdx = combinedIndexes.hybrid
     await ctx.bench.compare(
-      ctx.bench('matchStrokes (default)', () => {
-        matchStrokes(hybridIdx, CLOCK_STROKES, { limit: 60 })
+      ctx.bench('match (default)', () => {
+        match(hybridIdx, CLOCK_STROKES, { limit: 60 })
       }),
-      ctx.bench('matchStrokes (mirror)', () => {
-        matchStrokes(hybridIdx, CLOCK_STROKES, { limit: 60, mirror: true })
+      ctx.bench('match (mirror)', () => {
+        match(hybridIdx, CLOCK_STROKES, { limit: 60, mirror: true })
       }),
-      ctx.bench('matchStrokes (mirror + rotate)', () => {
-        matchStrokes(hybridIdx, CLOCK_STROKES, { limit: 60, mirror: true, rotate: true })
+      ctx.bench('match (mirror + rotate)', () => {
+        match(hybridIdx, CLOCK_STROKES, { limit: 60, mirror: true, rotate: true })
       }),
       ctx.bench('matchById (top 12)', () => {
         matchById(hybridIdx, 'lucide:clock', { limit: 12 })
@@ -102,7 +101,7 @@ describe('sketch-svg-match benchmarks', () => {
   })
 
   it(`binary serialization & deserialization (mdi, ${mdiCount} icons)`, { timeout: 60_000 }, async (ctx) => {
-    const mdiHybrid = buildIndexFromIconifyJSON(mdi, { algorithm: 'hybrid' })
+    const mdiHybrid = createIndex(mdi, { algorithm: 'hybrid' })
     await ctx.bench.compare(
       ctx.bench('serializeIndex [hybrid]', () => {
         serializeIndex(mdiHybrid)

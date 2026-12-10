@@ -6,7 +6,17 @@ import type {
   WorkerIndexer,
 } from './types'
 import { serializeIndex } from './binary'
-import { buildIndexFromIconifyJSON } from './matcher'
+import { createIndex } from './matcher'
+
+export type {
+  SketchWorkerErrorEvent,
+  SketchWorkerLike,
+  SketchWorkerMessageEvent,
+  SketchWorkerRequest,
+  SketchWorkerResponse,
+  SketchWorkerScopeLike,
+  WorkerIndexer,
+} from './types'
 
 function isWorkerScope(value: unknown): value is SketchWorkerScopeLike {
   return typeof value === 'object'
@@ -34,12 +44,9 @@ export function registerSketchWorker(scope?: SketchWorkerScopeLike): void {
     throw new Error('Sketch worker global scope is unavailable')
 
   target.addEventListener('message', (event) => {
-    const { requestId, iconifyJson, algorithm, includePrefix } = event.data
+    const { requestId, source, options } = event.data
     try {
-      const index = buildIndexFromIconifyJSON(iconifyJson, {
-        algorithm,
-        includePrefix,
-      })
+      const index = createIndex(source, options)
       const buffer = serializeIndex(index)
       const response: SketchWorkerResponse = { requestId, buffer }
       target.postMessage(response, [buffer])
@@ -100,10 +107,10 @@ export function createWorkerIndexer(createWorker: () => SketchWorkerLike): Worke
   }
 
   return {
-    async build(iconifyJson, algorithm, includePrefix) {
+    async build(source, options) {
       const worker = getWorker()
       if (!worker) {
-        const index = buildIndexFromIconifyJSON(iconifyJson, { algorithm, includePrefix })
+        const index = createIndex(source, options)
         return serializeIndex(index)
       }
 
@@ -112,9 +119,8 @@ export function createWorkerIndexer(createWorker: () => SketchWorkerLike): Worke
         pendingRequests.set(requestId, { resolve, reject })
         const message: SketchWorkerRequest = {
           requestId,
-          iconifyJson,
-          algorithm,
-          includePrefix,
+          source,
+          options,
         }
         worker.postMessage(message)
       })
