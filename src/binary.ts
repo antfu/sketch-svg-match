@@ -1,4 +1,4 @@
-import type { SketchAlgorithm, SketchIndex } from './types'
+import type { BinaryInput, SketchAlgorithm, SketchIndex } from './types'
 
 export const SKETCH_INDEX_MAGIC = 0x314D4B53 // 'SKM1' in little-endian
 const VERSION = 1
@@ -17,13 +17,20 @@ const CODE_TO_ALGO: Record<number, SketchAlgorithm> = {
   3: 'dhash',
 }
 
+function toBytes(input: BinaryInput): Uint8Array {
+  if (input instanceof ArrayBuffer)
+    return new Uint8Array(input)
+  return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+}
+
 /**
- * Check whether an ArrayBuffer starts with a valid `SKM1` sketch index header.
+ * Check whether an ArrayBuffer or Uint8Array/Buffer starts with a valid `SKM1` sketch index header.
  */
-export function isSketchIndexBuffer(buffer: ArrayBuffer): boolean {
-  if (buffer.byteLength < 16)
+export function isSketchIndexBuffer(input: BinaryInput): boolean {
+  const bytes = toBytes(input)
+  if (bytes.byteLength < 16)
     return false
-  const view = new DataView(buffer)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   return view.getUint32(0, true) === SKETCH_INDEX_MAGIC
     && view.getUint8(4) === VERSION
     && CODE_TO_ALGO[view.getUint8(5)] !== undefined
@@ -67,13 +74,14 @@ export function serializeIndex(index: SketchIndex): ArrayBuffer {
 }
 
 /**
- * Deserialize a `SKM1` binary ArrayBuffer back into a SketchIndex with precomputed norms.
+ * Deserialize a `SKM1` binary ArrayBuffer or Uint8Array/Buffer back into a SketchIndex with precomputed norms.
  */
-export function deserializeIndex(buffer: ArrayBuffer): SketchIndex {
-  if (buffer.byteLength < 16)
+export function deserializeIndex(input: BinaryInput): SketchIndex {
+  const bytes = toBytes(input)
+  if (bytes.byteLength < 16)
     throw new Error('Invalid sketch index: buffer too small')
 
-  const view = new DataView(buffer)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const magic = view.getUint32(0, true)
   if (magic !== SKETCH_INDEX_MAGIC)
     throw new Error('Invalid sketch index: bad magic header')
@@ -92,12 +100,12 @@ export function deserializeIndex(buffer: ArrayBuffer): SketchIndex {
   const idsPaddedLen = (idsLen + 3) & ~3
   const vecOffset = 16 + idsPaddedLen
 
-  if (vecOffset > buffer.byteLength)
+  if (vecOffset > bytes.byteLength)
     throw new Error('Invalid sketch index: truncated ids payload')
 
   const decoder = new TextDecoder()
   const idsText = idsLen > 0
-    ? decoder.decode(new Uint8Array(buffer, 16, idsLen))
+    ? decoder.decode(bytes.subarray(16, 16 + idsLen))
     : ''
   const ids = idsText
     ? idsText.split('\n')
@@ -106,15 +114,16 @@ export function deserializeIndex(buffer: ArrayBuffer): SketchIndex {
     throw new Error(`Invalid sketch index: expected ${count} ids, got ${ids.length}`)
 
   const expectedVecBytes = count * dims
-  if (buffer.byteLength < vecOffset + expectedVecBytes)
+  if (bytes.byteLength < vecOffset + expectedVecBytes)
     throw new Error('Invalid sketch index: truncated descriptor payload')
 
+  const baseByteOffset = bytes.byteOffset + vecOffset
   if (algorithm === 'dhash') {
-    const vectors = new Uint8Array(buffer, vecOffset, expectedVecBytes)
+    const vectors = new Uint8Array(bytes.buffer, baseByteOffset, expectedVecBytes)
     return { algorithm, dims, ids, vectors }
   }
 
-  const vectors = new Int8Array(buffer, vecOffset, expectedVecBytes)
+  const vectors = new Int8Array(bytes.buffer, baseByteOffset, expectedVecBytes)
   const norms = new Float32Array(count)
   const dims4 = dims & ~3
   for (let i = 0; i < count; i++) {

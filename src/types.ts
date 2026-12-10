@@ -4,10 +4,16 @@ export interface StrokePoint {
 }
 
 export interface Stroke {
-  points: StrokePoint[]
+  points: readonly StrokePoint[]
   /** Optional relative stroke width (in canvas pixels). */
   width?: number
 }
+
+/**
+ * A single stroke represented as `{ points }`, an array of `{ x, y }` points,
+ * or a compact array of `[x, y]` coordinate tuples.
+ */
+export type StrokeInput = Stroke | readonly StrokePoint[] | readonly (readonly [number, number])[]
 
 export interface IconSvgInput {
   id: string
@@ -17,6 +23,14 @@ export interface IconSvgInput {
   left?: number
   top?: number
 }
+
+export interface SvgStringInput {
+  id: string
+  /** Standalone `<svg>...</svg>` string or inner SVG markup. */
+  svg: string
+}
+
+export type SvgInput = SvgStringInput | IconSvgInput
 
 export interface IconifyAliasLike {
   parent: string
@@ -41,20 +55,16 @@ export interface IconifyJSONLike {
   aliases?: Record<string, IconifyAliasLike>
 }
 
-export interface ResolvedIconifyIcon {
-  /** Resolved canonical icon name inside `set.icons`. */
-  canonicalName: string
-  /** Icon SVG input ready for rasterization/matching. */
-  icon: IconSvgInput
-  /** Whether any alias in the chain applied a flip or rotation transform. */
-  hasTransform: boolean
-  /** Horizontal flip from alias chain. */
-  hFlip: boolean
-  /** Vertical flip from alias chain. */
-  vFlip: boolean
-  /** Clockwise 90-degree rotation steps (0..3) from alias chain. */
-  rotate: number
-}
+/**
+ * Accepted inputs for `createIndex`:
+ * - `Record<string, string>` mapping icon IDs to SVG strings
+ * - An array of `{ id, svg }` or `{ id, body, width?, height? }` objects
+ * - An Iconify JSON icon set object
+ */
+export type IndexSource
+  = | IconifyJSONLike
+    | readonly SvgInput[]
+    | Readonly<Record<string, string>>
 
 export interface RasterBitmap {
   width: number
@@ -85,11 +95,14 @@ export interface SketchIndex {
   readonly norms?: Float32Array
 }
 
-export interface BuildIndexOptions {
+export interface CreateIndexOptions {
+  /** Descriptor algorithm. Defaults to `'hybrid'`. */
   algorithm?: SketchAlgorithm
+  /** Prefix icon IDs with `${set.prefix}:` when indexing Iconify JSON. Defaults to `false`. */
+  includePrefix?: boolean
   /**
    * Convert filled icons into contour outlines so they match freehand stroked sketches.
-   * Defaults to true.
+   * Defaults to `true`.
    */
   extractContours?: boolean
   /** Optional progress callback invoked periodically during indexing. */
@@ -97,11 +110,11 @@ export interface BuildIndexOptions {
 }
 
 export interface MatchOptions {
-  /** Maximum number of matches to return. Defaults to 60. */
+  /** Maximum number of matches to return. Defaults to `60` (`12` for `matchById`). */
   limit?: number
-  /** Also test a horizontally mirrored version of the sketch. Defaults to false. */
+  /** Also test a horizontally mirrored version of the query. Defaults to `false`. */
   mirror?: boolean
-  /** Also test 90°, 180°, 270° rotations of the sketch. Defaults to false. */
+  /** Also test 90°, 180°, 270° rotations of the query. Defaults to `false`. */
   rotate?: boolean
   /** Optional allowlist of icon IDs to score. */
   filterIds?: ReadonlySet<string>
@@ -109,6 +122,35 @@ export interface MatchOptions {
   excludeIds?: ReadonlySet<string>
   /** Minimum score threshold. */
   minScore?: number
+}
+
+export interface PrepareQueryOptions {
+  /** Descriptor algorithm. Defaults to `'hybrid'`. */
+  algorithm?: SketchAlgorithm
+  /** Also precompute a horizontally mirrored variant. Defaults to `false`. */
+  mirror?: boolean
+  /** Also precompute 90°, 180°, 270° rotated variants. Defaults to `false`. */
+  rotate?: boolean
+}
+
+export interface SvgQueryInput {
+  svg?: string
+  body?: string
+  width?: number
+  height?: number
+  left?: number
+  top?: number
+  /** Optional Iconify-style horizontal flip before matching. */
+  hFlip?: boolean
+  /** Optional Iconify-style vertical flip before matching. */
+  vFlip?: boolean
+  /** Optional Iconify-style clockwise 90-degree rotation steps (0..3) before matching. */
+  rotate?: number
+}
+
+export interface IdQueryInput {
+  index: SketchIndex | readonly SketchIndex[]
+  id: string
 }
 
 /**
@@ -125,11 +167,16 @@ export interface PreparedQuery {
   readonly norms?: Float32Array
 }
 
+export type PrepareQueryInput = readonly StrokeInput[] | string | SvgQueryInput | IdQueryInput
+
+export type MatchQuery = readonly StrokeInput[] | string | SvgQueryInput | PreparedQuery
+
+export type BinaryInput = ArrayBuffer | ArrayBufferView
+
 export interface SketchWorkerRequest {
   requestId: number
-  iconifyJson: IconifyJSONLike
-  algorithm: SketchAlgorithm
-  includePrefix: boolean
+  source: IndexSource
+  options?: Omit<CreateIndexOptions, 'onProgress'>
 }
 
 export interface SketchWorkerResponse {
@@ -161,6 +208,6 @@ export interface SketchWorkerLike {
 }
 
 export interface WorkerIndexer {
-  build: (iconifyJson: IconifyJSONLike, algorithm: SketchAlgorithm, includePrefix: boolean) => Promise<ArrayBuffer>
+  build: (source: IndexSource, options?: Omit<CreateIndexOptions, 'onProgress'>) => Promise<ArrayBuffer>
   dispose: () => void
 }

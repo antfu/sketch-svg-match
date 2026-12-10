@@ -1,12 +1,12 @@
 import type { SketchAlgorithm } from '../src'
 import { describe, expect, it } from 'vitest'
 import {
-  buildIndexFromIcons,
+  createIndex,
   deserializeIndex,
   isSketchIndexBuffer,
   serializeIndex,
-  SKETCH_INDEX_MAGIC,
 } from '../src'
+import { SKETCH_INDEX_MAGIC } from '../src/binary'
 import { SAMPLE_ICONS } from './helpers'
 
 describe('binary serialization (SKM1)', () => {
@@ -16,9 +16,9 @@ describe('binary serialization (SKM1)', () => {
     'hog',
     'dhash',
   ])(
-    'round-trips index faithfully for %s',
+    'round-trips index faithfully for %s (ArrayBuffer and sliced Uint8Array)',
     (algorithm) => {
-      const index = buildIndexFromIcons(SAMPLE_ICONS, { algorithm })
+      const index = createIndex(SAMPLE_ICONS, { algorithm })
       const buffer = serializeIndex(index)
 
       expect(isSketchIndexBuffer(buffer)).toBe(true)
@@ -30,6 +30,15 @@ describe('binary serialization (SKM1)', () => {
       expect(restored.dims).toBe(index.dims)
       expect(restored.ids).toEqual(index.ids)
       expect(Array.from(restored.vectors)).toEqual(Array.from(index.vectors))
+
+      // Also verify Uint8Array with non-zero byteOffset (like pooled Node Buffers)
+      const padded = new Uint8Array(buffer.byteLength + 11)
+      padded.set(new Uint8Array(buffer), 7)
+      const sliced = padded.subarray(7, 7 + buffer.byteLength)
+      expect(isSketchIndexBuffer(sliced)).toBe(true)
+      const fromSlice = deserializeIndex(sliced)
+      expect(fromSlice.ids).toEqual(index.ids)
+      expect(Array.from(fromSlice.vectors)).toEqual(Array.from(index.vectors))
 
       if (algorithm === 'dhash') {
         expect(restored.norms).toBeUndefined()
@@ -43,7 +52,7 @@ describe('binary serialization (SKM1)', () => {
   )
 
   it('handles empty indexes and multi-byte UTF-8 icon IDs', () => {
-    const empty = buildIndexFromIcons([], { algorithm: 'hybrid' })
+    const empty = createIndex([], { algorithm: 'hybrid' })
     const restoredEmpty = deserializeIndex(serializeIndex(empty))
     expect(restoredEmpty.ids).toEqual([])
     expect(restoredEmpty.vectors.length).toBe(0)
@@ -53,7 +62,7 @@ describe('binary serialization (SKM1)', () => {
       { ...SAMPLE_ICONS[0], id: 'set:加号-★' },
       { ...SAMPLE_ICONS[1], id: 'set:円-●' },
     ]
-    const unicodeIdx = buildIndexFromIcons(unicodeIcons, { algorithm: 'hybrid' })
+    const unicodeIdx = createIndex(unicodeIcons, { algorithm: 'hybrid' })
     const restoredUnicode = deserializeIndex(serializeIndex(unicodeIdx))
     expect(restoredUnicode.ids).toEqual(['set:加号-★', 'set:円-●'])
   })
@@ -64,7 +73,7 @@ describe('binary serialization (SKM1)', () => {
     expect(() => deserializeIndex(new ArrayBuffer(8))).toThrow(/too small/i)
     expect(() => deserializeIndex(new ArrayBuffer(64))).toThrow(/bad magic/i)
 
-    const valid = serializeIndex(buildIndexFromIcons(SAMPLE_ICONS, { algorithm: 'hybrid' }))
+    const valid = serializeIndex(createIndex(SAMPLE_ICONS, { algorithm: 'hybrid' }))
 
     // Bad version
     const badVersion = valid.slice(0)

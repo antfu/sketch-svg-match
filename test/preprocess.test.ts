@@ -4,10 +4,10 @@ import {
   mirrorBitmapHorizontal,
   mirrorBitmapVertical,
   normalizeBitmap,
-  rasterizeIconSvg,
   rasterizeStrokes,
   rotateBitmap90CW,
-} from '../src'
+} from '../src/preprocess'
+import { rasterizeIconSvg } from '../src/svg-rasterizer'
 import { poly } from './helpers'
 
 describe('preprocess', () => {

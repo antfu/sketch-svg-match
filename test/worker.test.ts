@@ -1,19 +1,15 @@
+import type { IconifyJSONLike } from '../src'
 import type {
-  IconifyJSONLike,
   SketchWorkerErrorEvent,
   SketchWorkerLike,
   SketchWorkerMessageEvent,
   SketchWorkerRequest,
   SketchWorkerResponse,
   SketchWorkerScopeLike,
-} from '../src'
+} from '../src/worker'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  createWorkerIndexer,
-  deserializeIndex,
-  isSketchIndexBuffer,
-  registerSketchWorker,
-} from '../src'
+import { deserializeIndex, isSketchIndexBuffer } from '../src'
+import { createWorkerIndexer, registerSketchWorker } from '../src/worker'
 
 const MINI_SET: IconifyJSONLike = {
   prefix: 'mini',
@@ -92,7 +88,7 @@ describe('worker', () => {
     const createWorker = vi.fn<() => SketchWorkerLike>()
     const indexer = createWorkerIndexer(createWorker)
 
-    const buf = await indexer.build(MINI_SET, 'hybrid', true)
+    const buf = await indexer.build(MINI_SET, { algorithm: 'hybrid', includePrefix: true })
     expect(createWorker).not.toHaveBeenCalled()
     expect(isSketchIndexBuffer(buf)).toBe(true)
     expect(deserializeIndex(buf).ids).toEqual(['mini:plus', 'mini:circle'])
@@ -102,7 +98,7 @@ describe('worker', () => {
     const throwingIndexer = createWorkerIndexer(() => {
       throw new Error('worker blocked')
     })
-    const fallbackBuf = await throwingIndexer.build(MINI_SET, 'dhash', false)
+    const fallbackBuf = await throwingIndexer.build(MINI_SET, { algorithm: 'dhash' })
     expect(deserializeIndex(fallbackBuf).ids).toEqual(['plus', 'circle'])
   })
 
@@ -113,8 +109,8 @@ describe('worker', () => {
 
     const indexer = createWorkerIndexer(() => pair.client)
     const [bufA, bufB] = await Promise.all([
-      indexer.build(MINI_SET, 'hybrid', true),
-      indexer.build(MINI_SET, 'hog', false),
+      indexer.build(MINI_SET, { algorithm: 'hybrid', includePrefix: true }),
+      indexer.build(MINI_SET, { algorithm: 'hog' }),
     ])
 
     const idxA = deserializeIndex(bufA)
@@ -142,19 +138,19 @@ describe('worker', () => {
         throw new Error('corrupt icon set')
       },
     }
-    await expect(indexer.build(badSet, 'hybrid', false)).rejects.toThrow('corrupt icon set')
+    await expect(indexer.build(badSet)).rejects.toThrow('corrupt icon set')
 
     // Simulate worker crash while request is pending
     const hangingPair = createMockWorkerPair()
     const crashIndexer = createWorkerIndexer(() => hangingPair.client)
-    const pendingCrash = crashIndexer.build(MINI_SET, 'hybrid', false)
+    const pendingCrash = crashIndexer.build(MINI_SET)
     hangingPair.triggerError('boom')
     await expect(pendingCrash).rejects.toThrow('boom')
 
     // Simulate dispose while request is pending
     const disposePair = createMockWorkerPair()
     const disposeIndexer = createWorkerIndexer(() => disposePair.client)
-    const pendingDispose = disposeIndexer.build(MINI_SET, 'hybrid', false)
+    const pendingDispose = disposeIndexer.build(MINI_SET)
     disposeIndexer.dispose()
     await expect(pendingDispose).rejects.toThrow(/disposed/i)
   })

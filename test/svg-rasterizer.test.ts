@@ -4,7 +4,7 @@ import {
   parseSvgString,
   rasterizeIconSvg,
   rasterizeSvgString,
-} from '../src'
+} from '../src/svg-rasterizer'
 
 function countInkPixels(data: Float32Array, threshold = 0.2): number {
   let count = 0
