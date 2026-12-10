@@ -301,6 +301,10 @@ pnpm run bench       # Vitest benchmark suite
 pnpm run bench:accuracy
 ```
 
+## Credits
+
+Idea inspired by [SF Symbols](https://developer.apple.com/sf-symbols/), [Kitze](https://x.com/thekitze/status/2130255111138181521), and [Andreas Storm](https://x.com/avstorm/status/2129893870263517576).
+
 ## Sponsors
 
 <p align="center">
