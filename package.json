@@ -1,7 +1,7 @@
 {
   "name": "sketch-svg-match",
   "type": "module",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "packageManager": "pnpm@12.21.0",
   "description": "Zero-dependency freehand sketch and visual similarity matching engine for SVG icons",
   "author": "Anthony Fu <anthonyfu117@hotmail.com>",
