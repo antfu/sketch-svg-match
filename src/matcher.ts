@@ -229,9 +229,12 @@ function prepareBitmapQuery(
   algorithm: SketchAlgorithm,
   mirror: boolean,
   rotate: boolean,
+  needsCanonicalPrepare = true,
 ): PreparedQuery {
   const dims = ALGORITHM_DIMS[algorithm]
-  const prepared = prepareBitmap(bitmap, true)
+  const prepared = needsCanonicalPrepare
+    ? prepareBitmap(bitmap, true)
+    : bitmap
   const variants = buildQueryVariants(prepared, mirror, rotate)
   const variantCount = variants.length
 
@@ -350,7 +353,7 @@ export function prepareQuery(
     const strokes = normalizeStrokes(query as readonly StrokeInput[])
     if (!strokes.length || !strokes.some(s => s.points.length > 0))
       return null
-    return prepareBitmapQuery(rasterizeStrokes(strokes, 32), algorithm, mirror, rotate)
+    return prepareBitmapQuery(rasterizeStrokes(strokes, 32), algorithm, mirror, rotate, false)
   }
 
   return prepareBitmapQuery(rasterizeSvgQuery(query as string | SvgQueryInput), algorithm, mirror, rotate)
