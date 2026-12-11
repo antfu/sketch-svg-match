@@ -435,7 +435,14 @@ function computeHogInto(
   for (let y = 1; y < h1; y++)
     accumulateHogRow(smooth, width, y, cells, bins, angleScale, invCellH, cols, out, offset)
 
-  return l2NormalizeRange(out, offset, histLen)
+  // Hellinger (RootHOG) compression prevents dominant straight edges from drowning out
+  // fine interior strokes, and zero-mean normalization removes positive-orthant bias while
+  // using the full signed Int8 [-127, 127] quantization range.
+  const end = offset + histLen
+  for (let i = offset; i < end; i++)
+    out[i] = Math.sqrt(out[i])
+
+  return zeroMeanNormalizeRange(out, offset, histLen)
 }
 
 /**

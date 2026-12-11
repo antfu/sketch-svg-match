@@ -52,7 +52,11 @@ describe('descriptors', () => {
     expect(l2Norm(grid)).toBeCloseTo(1, 4)
 
     const outHog = new Float32Array(ALGORITHM_DIMS.hog)
-    expect(computeHogDescriptor(bmp, 4, 8, outHog)).toEqual(computeHogDescriptor(bmp))
+    const hog = computeHogDescriptor(bmp, 4, 8, outHog)
+    expect(hog).toEqual(computeHogDescriptor(bmp))
+    const hogMean = hog.reduce((a, b) => a + b, 0) / hog.length
+    expect(hogMean).toBeCloseTo(0, 5)
+    expect(l2Norm(hog)).toBeCloseTo(1, 4)
 
     const outHybrid = new Float32Array(ALGORITHM_DIMS.hybrid)
     expect(computeHybridDescriptor(bmp, 0.78, 0.22, outHybrid)).toEqual(computeHybridDescriptor(bmp))
