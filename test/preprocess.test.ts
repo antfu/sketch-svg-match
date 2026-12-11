@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  cleanStrokes,
   extractContours,
   mirrorBitmapHorizontal,
   mirrorBitmapVertical,
@@ -11,6 +12,45 @@ import { rasterizeIconSvg } from '../src/svg-rasterizer'
 import { poly } from './helpers'
 
 describe('preprocess', () => {
+  it('cleans noisy freehand strokes while preserving sparse polygon corners and endpoints', () => {
+    expect(cleanStrokes([])).toEqual([])
+
+    // Sparse square corners must remain intact (not rounded by smoothing)
+    const square = [
+      poly([
+        [10, 10],
+        [90, 10],
+        [90, 90],
+        [10, 90],
+        [10, 10],
+      ]),
+    ]
+    expect(cleanStrokes(square)).toEqual(square)
+
+    // Dense noisy horizontal stroke with duplicate bursts gets deduplicated, smoothed, and simplified
+    const noisyLine = [
+      {
+        points: Array.from({ length: 61 }, (_, i) => {
+          const x = (i / 60) * 100
+          let tremor = 0
+          if (i > 0 && i < 60) {
+            tremor = i % 2 === 0
+              ? 1.5
+              : -1.5
+          }
+          return { x, y: 50 + tremor }
+        }),
+      },
+    ]
+    const cleaned = cleanStrokes(noisyLine)
+    expect(cleaned).toHaveLength(1)
+    expect(cleaned[0].points.length).toBeLessThan(noisyLine[0].points.length)
+    expect(cleaned[0].points[0]).toEqual({ x: 0, y: 50 })
+    expect(cleaned[0].points[cleaned[0].points.length - 1]).toEqual({ x: 100, y: 50 })
+    const maxDeviation = Math.max(...cleaned[0].points.map(p => Math.abs(p.y - 50)))
+    expect(maxDeviation).toBeLessThan(1.2)
+  })
+
   it('rasterizes empty, single-point, and multi-segment strokes', () => {
     const empty = rasterizeStrokes([], 32)
     expect(empty.data.every(v => v === 0)).toBe(true)

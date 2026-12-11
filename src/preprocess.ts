@@ -1,8 +1,12 @@
-import type { RasterBitmap, Stroke } from './types'
+import type { RasterBitmap, Stroke, StrokePoint } from './types'
 import { drawSegment } from './svg-rasterizer'
 
 const CANONICAL_SIZE = 32
 const CANONICAL_PADDING = 3
+const STROKE_MIN_STEP_RATIO = 0.025
+const STROKE_SMOOTH_MAX_SEG_RATIO = 0.14
+const STROKE_SMOOTH_PASSES = 2
+const STROKE_DOMINANT_ANGLE = (12 * Math.PI) / 180
 
 interface Bounds2D {
   minX: number
@@ -72,24 +76,127 @@ function drawStrokeSegments(
   }
 }
 
+function deduplicateStrokePoints(pts: readonly StrokePoint[], minStepSq: number): StrokePoint[] {
+  const out: StrokePoint[] = [pts[0]]
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = out[out.length - 1]
+    const dx = pts[i].x - prev.x
+    const dy = pts[i].y - prev.y
+    if (dx * dx + dy * dy >= minStepSq)
+      out.push(pts[i])
+  }
+  const last = pts[pts.length - 1]
+  const prev = out[out.length - 1]
+  if ((last.x - prev.x) ** 2 + (last.y - prev.y) ** 2 >= 1e-8)
+    out.push(last)
+  return out
+}
+
+function smoothStrokePoints(pts: readonly StrokePoint[], maxSegSq: number, passes: number): StrokePoint[] {
+  let cur: readonly StrokePoint[] = pts
+  for (let pass = 0; pass < passes && cur.length >= 3; pass++) {
+    const next: StrokePoint[] = [cur[0]]
+    for (let i = 1; i < cur.length - 1; i++) {
+      const a = cur[i - 1]
+      const b = cur[i]
+      const c = cur[i + 1]
+      const d1Sq = (b.x - a.x) ** 2 + (b.y - a.y) ** 2
+      const d2Sq = (c.x - b.x) ** 2 + (c.y - b.y) ** 2
+      if (d1Sq <= maxSegSq && d2Sq <= maxSegSq) {
+        next.push({
+          x: (a.x + b.x + c.x) / 3,
+          y: (a.y + b.y + c.y) / 3,
+        })
+      }
+      else {
+        next.push(b)
+      }
+    }
+    next.push(cur[cur.length - 1])
+    cur = next
+  }
+  return cur as StrokePoint[]
+}
+
+function turnAngle(a: StrokePoint, b: StrokePoint, c: StrokePoint): number {
+  const vx = b.x - a.x
+  const vy = b.y - a.y
+  const wx = c.x - b.x
+  const wy = c.y - b.y
+  const denom = Math.hypot(vx, vy) * Math.hypot(wx, wy)
+  if (denom <= 1e-8)
+    return 0
+  const cos = Math.max(-1, Math.min(1, (vx * wx + vy * wy) / denom))
+  return Math.acos(cos)
+}
+
+function simplifyDominantPoints(pts: readonly StrokePoint[], minAngleRad: number): StrokePoint[] {
+  if (pts.length < 3)
+    return [...pts]
+  const out: StrokePoint[] = [pts[0]]
+  let prev = pts[0]
+  let mid = pts[1]
+  for (let i = 2; i < pts.length; i++) {
+    const next = pts[i]
+    if (turnAngle(prev, mid, next) >= minAngleRad) {
+      out.push(mid)
+      prev = mid
+    }
+    mid = next
+  }
+  out.push(mid)
+  return out
+}
+
 /**
- * Rasterize user freehand strokes onto a canonical centered square bitmap.
+ * Denoise freehand pointer strokes while preserving whole-sketch spatial layout
+ * and sharp corners on sparse polylines.
+ * Applies minimum-distance deduplication, adaptive 3-point moving-average smoothing
+ * (only on dense freehand segments), and dominant-angle simplification.
+ */
+export function cleanStrokes(strokes: readonly Stroke[]): Stroke[] {
+  const bounds = computeStrokesBounds(strokes)
+  if (!bounds)
+    return []
+
+  const span = Math.max(1e-3, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY)
+  const minStepSq = (span * STROKE_MIN_STEP_RATIO) ** 2
+  const maxSmoothSegSq = (span * STROKE_SMOOTH_MAX_SEG_RATIO) ** 2
+
+  return strokes.map((stroke) => {
+    if (stroke.points.length < 3)
+      return stroke
+    const dedup = deduplicateStrokePoints(stroke.points, minStepSq)
+    const smoothed = smoothStrokePoints(dedup, maxSmoothSegSq, STROKE_SMOOTH_PASSES)
+    const simplified = simplifyDominantPoints(smoothed, STROKE_DOMINANT_ANGLE)
+    return {
+      ...stroke,
+      points: simplified,
+    }
+  })
+}
+
+/**
+ * Rasterize user freehand strokes directly onto a canonical centered square bitmap
+ * with outer ink edges aligned to `CANONICAL_PADDING`.
  */
 export function rasterizeStrokes(strokes: readonly Stroke[], size = CANONICAL_SIZE): RasterBitmap {
   const data = new Float32Array(size * size)
-  const bounds = computeStrokesBounds(strokes)
+  const cleaned = cleanStrokes(strokes)
+  const bounds = computeStrokesBounds(cleaned)
   if (!bounds)
     return { width: size, height: size, data }
 
   const spanX = Math.max(1e-3, bounds.maxX - bounds.minX)
   const spanY = Math.max(1e-3, bounds.maxY - bounds.minY)
-  const usable = size - CANONICAL_PADDING * 2
+  const radius = Math.max(0.85, size / 30)
+  const padding = CANONICAL_PADDING + radius
+  const usable = Math.max(1, size - padding * 2)
   const scale = usable / Math.max(spanX, spanY)
   const offsetX = (size - spanX * scale) / 2 - bounds.minX * scale
   const offsetY = (size - spanY * scale) / 2 - bounds.minY * scale
-  const radius = Math.max(0.85, size / 28)
 
-  for (const stroke of strokes)
+  for (const stroke of cleaned)
     drawStrokeSegments(data, size, stroke, scale, offsetX, offsetY, radius)
 
   return { width: size, height: size, data }

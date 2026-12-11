@@ -258,6 +258,8 @@ pnpm run bench:accuracy
 
 Idea inspired by [SF Symbols](https://developer.apple.com/sf-symbols/), [Kitze](https://x.com/thekitze/status/2130255111138181521), and [Andreas Storm](https://x.com/avstorm/status/2129893870263517576).
 
+Stroke preprocessing and benchmark design inspired by [Detexify](https://github.com/kirel/detexify) ([detexify-hs-backend](https://github.com/kirel/detexify-hs-backend), [detexify-next](https://github.com/kirel/detexify-next)) by [Daniel Kirsch](https://github.com/kirel).
+
 ## Sponsors
 
 <p align="center">
